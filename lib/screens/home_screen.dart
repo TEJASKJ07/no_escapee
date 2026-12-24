@@ -5,9 +5,13 @@ import 'package:flutter/material.dart';
 import '../data/mock_deadlines.dart';
 import '../models/alert_settings.dart';
 import '../models/deadline.dart';
+import '../theme/horizon_theme.dart';
 import '../widgets/add_deadline_sheet.dart';
 import '../widgets/deadline_card.dart';
 import '../widgets/deadline_detail_sheet.dart';
+import '../widgets/horizon_backdrop.dart';
+import '../widgets/horizon_timeline.dart';
+import '../widgets/urgency_dial.dart';
 import 'settings_screen.dart';
 
 enum _Filter {
@@ -33,6 +37,7 @@ class _HomeScreenState extends State<HomeScreen> {
   late List<Deadline> _deadlines;
   AlertSettings _settings = const AlertSettings();
   _Filter _filter = _Filter.all;
+  bool _timelineView = false;
   DateTime _now = DateTime.now();
   Timer? _ticker;
 
@@ -52,7 +57,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   List<Deadline> get _visibleDeadlines {
-    final filtered = _deadlines.where((d) {
+    final List<Deadline> filtered = _deadlines.where((Deadline d) {
       switch (_filter) {
         case _Filter.all:
           return true;
@@ -70,32 +75,26 @@ class _HomeScreenState extends State<HomeScreen> {
       }
     }).toList();
 
-    filtered.sort((a, b) {
+    filtered.sort((Deadline a, Deadline b) {
       if (a.isDone != b.isDone) return a.isDone ? 1 : -1;
       return a.dueAt.compareTo(b.dueAt);
     });
     return filtered;
   }
 
-  Deadline? get _mostUrgent {
-    final urgent =
-        _deadlines
-            .where(
-              (d) =>
-                  !d.isDone &&
-                  (d.isOverdueAt(_now) ||
-                      d.priority == DeadlinePriority.critical),
-            )
-            .toList()
-          ..sort((a, b) => a.dueAt.compareTo(b.dueAt));
-    return urgent.isEmpty ? null : urgent.first;
+  bool get _hasUrgent {
+    return _deadlines.any(
+      (Deadline d) =>
+          !d.isDone &&
+          (d.isOverdueAt(_now) || d.priority == DeadlinePriority.critical),
+    );
   }
 
   void _toggleDone(Deadline item) {
-    final updated = item.copyWith(isDone: !item.isDone);
+    final Deadline updated = item.copyWith(isDone: !item.isDone);
     setState(() {
       _deadlines = _deadlines
-          .map((d) => d.id == item.id ? updated : d)
+          .map((Deadline d) => d.id == item.id ? updated : d)
           .toList();
     });
 
@@ -109,7 +108,7 @@ class _HomeScreenState extends State<HomeScreen> {
             onPressed: () {
               setState(() {
                 _deadlines = _deadlines
-                    .map((d) => d.id == item.id ? item : d)
+                    .map((Deadline d) => d.id == item.id ? item : d)
                     .toList();
               });
             },
@@ -120,7 +119,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   void _delete(Deadline item) {
     setState(() {
-      _deadlines = _deadlines.where((d) => d.id != item.id).toList();
+      _deadlines = _deadlines.where((Deadline d) => d.id != item.id).toList();
     });
 
     ScaffoldMessenger.of(context)
@@ -131,7 +130,7 @@ class _HomeScreenState extends State<HomeScreen> {
           action: SnackBarAction(
             label: 'Undo',
             onPressed: () {
-              setState(() => _deadlines = [..._deadlines, item]);
+              setState(() => _deadlines = <Deadline>[..._deadlines, item]);
             },
           ),
         ),
@@ -139,23 +138,23 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _openAddSheet() async {
-    final created = await showModalBottomSheet<Deadline>(
+    final Deadline? created = await showModalBottomSheet<Deadline>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: const Color(0xFF171A21),
+      backgroundColor: HorizonColors.cream,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
       builder: (_) => const AddDeadlineSheet(),
     );
     if (!mounted || created == null) return;
-    setState(() => _deadlines = [..._deadlines, created]);
+    setState(() => _deadlines = <Deadline>[..._deadlines, created]);
   }
 
   Future<void> _openSettings() async {
-    final updated = await Navigator.push<AlertSettings>(
+    final AlertSettings? updated = await Navigator.push<AlertSettings>(
       context,
-      MaterialPageRoute(
+      MaterialPageRoute<AlertSettings>(
         builder: (_) => SettingsScreen(initialSettings: _settings),
       ),
     );
@@ -164,15 +163,16 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _openDetail(Deadline item) async {
-    final result = await showModalBottomSheet<DeadlineDetailResult>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: const Color(0xFF171A21),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (_) => DeadlineDetailSheet(deadline: item, now: _now),
-    );
+    final DeadlineDetailResult? result =
+        await showModalBottomSheet<DeadlineDetailResult>(
+          context: context,
+          isScrollControlled: true,
+          backgroundColor: HorizonColors.cream,
+          shape: const RoundedRectangleBorder(
+            borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+          ),
+          builder: (_) => DeadlineDetailSheet(deadline: item, now: _now),
+        );
     if (!mounted || result == null) return;
 
     if (result.deleted) {
@@ -180,279 +180,333 @@ class _HomeScreenState extends State<HomeScreen> {
       return;
     }
 
-    final updated = result.updated;
+    final Deadline? updated = result.updated;
     if (updated != null) {
       setState(() {
         _deadlines = _deadlines
-            .map((d) => d.id == updated.id ? updated : d)
+            .map((Deadline d) => d.id == updated.id ? updated : d)
             .toList();
       });
     }
   }
 
+  Widget _buildDismissibleCard(Deadline item) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Dismissible(
+        key: ValueKey<String>(item.id),
+        direction: DismissDirection.endToStart,
+        onDismissed: (_) => _delete(item),
+        background: Container(
+          alignment: Alignment.centerRight,
+          padding: const EdgeInsets.only(right: 22),
+          decoration: BoxDecoration(
+            color: HorizonColors.umber.withValues(alpha: 0.88),
+            borderRadius: BorderRadius.circular(18),
+          ),
+          child: const Icon(
+            Icons.delete_outline,
+            color: HorizonColors.inkLight,
+          ),
+        ),
+        child: DeadlineCard(
+          deadline: item,
+          now: _now,
+          onToggleDone: () => _toggleDone(item),
+          onTap: () => _openDetail(item),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final pendingCount = _deadlines.where((d) => !d.isDone).length;
-    final overdueCount = _deadlines.where((d) => d.isOverdueAt(_now)).length;
-    final doneCount = _deadlines.length - pendingCount;
-    final urgent = _mostUrgent;
-    final items = _visibleDeadlines;
+    final int pendingCount = _deadlines.where((Deadline d) => !d.isDone).length;
+    final int overdueCount = _deadlines
+        .where((Deadline d) => d.isOverdueAt(_now))
+        .length;
+    final int doneCount = _deadlines.length - pendingCount;
+    final bool hasUrgent = _hasUrgent;
+    final List<Deadline> items = _visibleDeadlines;
+    final List<Deadline> pendingItems = items
+        .where((Deadline d) => !d.isDone)
+        .toList();
+    final List<Deadline> doneItems = items
+        .where((Deadline d) => d.isDone)
+        .toList();
 
     return Scaffold(
+      extendBodyBehindAppBar: true,
       appBar: AppBar(
         title: const Text(
           'NoEscapee',
-          style: TextStyle(fontWeight: FontWeight.w700, letterSpacing: 0.2),
+          style: TextStyle(
+            fontWeight: FontWeight.w700,
+            letterSpacing: 0.3,
+            fontSize: 20,
+          ),
         ),
-        backgroundColor: const Color(0xFF0E1015),
-        surfaceTintColor: Colors.transparent,
         actions: [
           IconButton(
-            onPressed: _openSettings,
-            tooltip: 'Sources & Alerts',
-            icon: const Icon(Icons.tune),
+            onPressed: () => setState(() => _timelineView = !_timelineView),
+            tooltip: _timelineView ? 'Card view' : 'Timeline view',
+            icon: Icon(
+              _timelineView ? Icons.view_agenda_outlined : Icons.timeline,
+              color: HorizonColors.inkDark,
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: IconButton(
+              onPressed: _openSettings,
+              tooltip: 'Sources & Alerts',
+              icon: const Icon(Icons.tune, color: HorizonColors.inkDark),
+            ),
           ),
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: _openAddSheet,
+        backgroundColor: HorizonColors.terracotta,
+        foregroundColor: HorizonColors.inkLight,
+        elevation: 4,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
         icon: const Icon(Icons.add),
-        label: const Text('Add'),
+        label: const Text(
+          'Add',
+          style: TextStyle(fontWeight: FontWeight.w600, letterSpacing: 0.3),
+        ),
       ),
-      body: Column(
+      body: Stack(
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-            child: _UrgentBanner(
-              urgent: urgent,
-              now: _now,
-              onMarkDone: urgent == null ? null : () => _toggleDone(urgent),
+          Positioned.fill(
+            child: HorizonBackdrop(
+              mood: hasUrgent ? HorizonMood.sunset : HorizonMood.calm,
             ),
           ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Row(
-              children: [
-                _StatTile(
-                  label: 'Pending',
-                  value: pendingCount,
-                  color: const Color(0xFF38BDF8),
-                ),
-                const SizedBox(width: 10),
-                _StatTile(
-                  label: 'Overdue',
-                  value: overdueCount,
-                  color: const Color(0xFFFF5A5F),
-                ),
-                const SizedBox(width: 10),
-                _StatTile(
-                  label: 'Done',
-                  value: doneCount,
-                  color: const Color(0xFF22C55E),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 12),
-          SizedBox(
-            height: 40,
-            child: ListView.separated(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              scrollDirection: Axis.horizontal,
-              itemCount: _Filter.values.length,
-              separatorBuilder: (_, _) => const SizedBox(width: 8),
-              itemBuilder: (_, index) {
-                final f = _Filter.values[index];
-                return ChoiceChip(
-                  label: Text(f.label),
-                  selected: _filter == f,
-                  onSelected: (_) => setState(() => _filter = f),
-                );
-              },
-            ),
-          ),
-          const SizedBox(height: 12),
-          Expanded(
-            child: items.isEmpty
-                ? const Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          Icons.task_alt,
-                          size: 40,
-                          color: Color(0xFF3E4556),
-                        ),
-                        SizedBox(height: 8),
-                        Text(
-                          'No deadlines in this view',
-                          style: TextStyle(color: Color(0xFF9CA3AF)),
-                        ),
-                      ],
+          SafeArea(
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 780),
+                child: ListView(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Container(
+                                      width: 8,
+                                      height: 8,
+                                      decoration: BoxDecoration(
+                                        shape: BoxShape.circle,
+                                        color: hasUrgent
+                                            ? HorizonColors.terracotta
+                                            : HorizonColors.slate,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 7),
+                                    Text(
+                                      hasUrgent ? 'ACTIVE ALERTS' : 'ALL CLEAR',
+                                      style: const TextStyle(
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w700,
+                                        letterSpacing: 1.3,
+                                        color: HorizonColors.inkDark,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 6),
+                                Text(
+                                  pendingCount == 0
+                                      ? 'All work done'
+                                      : '$pendingCount pending',
+                                  style: const TextStyle(
+                                    fontSize: 28,
+                                    fontWeight: FontWeight.w700,
+                                    letterSpacing: -0.4,
+                                    height: 1.1,
+                                    color: HorizonColors.inkDark,
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  overdueCount > 0
+                                      ? '$overdueCount overdue  ·  $doneCount completed'
+                                      : '$doneCount completed',
+                                  style: const TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: HorizonColors.slateMid,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          UrgencyDial(
+                            done: doneCount,
+                            total: _deadlines.length,
+                            hasUrgent: hasUrgent,
+                          ),
+                        ],
+                      ),
                     ),
-                  )
-                : ListView.separated(
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 88),
-                    itemCount: items.length,
-                    separatorBuilder: (_, _) => const SizedBox(height: 10),
-                    itemBuilder: (_, index) {
-                      final item = items[index];
-                      return Dismissible(
-                        key: ValueKey(item.id),
-                        direction: DismissDirection.endToStart,
-                        onDismissed: (_) => _delete(item),
-                        background: Container(
-                          alignment: Alignment.centerRight,
-                          padding: const EdgeInsets.only(right: 20),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF7F1D1D),
-                            borderRadius: BorderRadius.circular(14),
+                    const SizedBox(height: 18),
+                    SizedBox(
+                      height: 36,
+                      child: ListView.separated(
+                        scrollDirection: Axis.horizontal,
+                        itemCount: _Filter.values.length,
+                        separatorBuilder: (_, _) => const SizedBox(width: 8),
+                        itemBuilder: (_, int index) {
+                          final _Filter f = _Filter.values[index];
+                          return _FilterPill(
+                            label: f.label,
+                            selected: _filter == f,
+                            onTap: () => setState(() => _filter = f),
+                          );
+                        },
+                      ),
+                    ),
+                    const SizedBox(height: 18),
+                    if (items.isEmpty)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          vertical: 42,
+                          horizontal: 20,
+                        ),
+                        decoration: BoxDecoration(
+                          color: HorizonColors.creamLight.withValues(
+                            alpha: 0.64,
                           ),
-                          child: const Icon(
-                            Icons.delete_outline,
-                            color: Colors.white,
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(
+                            color: Colors.white.withValues(alpha: 0.50),
                           ),
                         ),
-                        child: DeadlineCard(
-                          deadline: item,
-                          now: _now,
-                          onToggleDone: () => _toggleDone(item),
-                          onTap: () => _openDetail(item),
+                        child: const Column(
+                          children: [
+                            Icon(
+                              Icons.landscape_outlined,
+                              size: 36,
+                              color: HorizonColors.slateSoft,
+                            ),
+                            SizedBox(height: 8),
+                            Text(
+                              'Nothing due in this view',
+                              style: TextStyle(
+                                color: HorizonColors.inkDark,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
                         ),
-                      );
-                    },
-                  ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _UrgentBanner extends StatelessWidget {
-  final Deadline? urgent;
-  final DateTime now;
-  final VoidCallback? onMarkDone;
-
-  const _UrgentBanner({
-    required this.urgent,
-    required this.now,
-    required this.onMarkDone,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final item = urgent;
-    if (item == null) {
-      return Container(
-        width: double.infinity,
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        decoration: BoxDecoration(
-          color: const Color(0x1F22C55E),
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: const Color(0x4D22C55E)),
-        ),
-        child: const Row(
-          children: [
-            Icon(Icons.verified_outlined, color: Color(0xFF22C55E), size: 20),
-            SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                'All critical alerts clear',
-                style: TextStyle(
-                  color: Color(0xFF86EFAC),
-                  fontWeight: FontWeight.w600,
+                      )
+                    else if (_timelineView)
+                      HorizonTimeline(
+                        items: items,
+                        now: _now,
+                        onToggleDone: _toggleDone,
+                        onTap: _openDetail,
+                      )
+                    else ...[
+                      if (pendingItems.isNotEmpty) ...[
+                        const Padding(
+                          padding: EdgeInsets.only(left: 4, bottom: 8),
+                          child: Text(
+                            'PENDING',
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 1.2,
+                              color: HorizonColors.inkDark,
+                            ),
+                          ),
+                        ),
+                        ...pendingItems.map(_buildDismissibleCard),
+                      ],
+                      if (doneItems.isNotEmpty) ...[
+                        Padding(
+                          padding: EdgeInsets.only(
+                            left: 4,
+                            top: pendingItems.isEmpty ? 0 : 12,
+                            bottom: 8,
+                          ),
+                          child: Text(
+                            'COMPLETED',
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 1.2,
+                              color: HorizonColors.inkLight.withValues(
+                                alpha: 0.85,
+                              ),
+                            ),
+                          ),
+                        ),
+                        ...doneItems.map(_buildDismissibleCard),
+                      ],
+                    ],
+                  ],
                 ),
               ),
             ),
-          ],
-        ),
-      );
-    }
-
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(14, 12, 8, 12),
-      decoration: BoxDecoration(
-        color: const Color(0x24FF5A5F),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: const Color(0x66FF5A5F)),
-      ),
-      child: Row(
-        children: [
-          const Icon(
-            Icons.notifications_active,
-            color: Color(0xFFFF5A5F),
-            size: 22,
           ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  item.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w700,
-                    color: Color(0xFFFECACA),
-                  ),
-                ),
-                Text(
-                  '${item.remainingLabel(now)} • Active alert',
-                  style: const TextStyle(
-                    fontSize: 12,
-                    color: Color(0xFFFCA5A5),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          TextButton(onPressed: onMarkDone, child: const Text('Done')),
         ],
       ),
     );
   }
 }
 
-class _StatTile extends StatelessWidget {
+class _FilterPill extends StatelessWidget {
   final String label;
-  final int value;
-  final Color color;
+  final bool selected;
+  final VoidCallback onTap;
 
-  const _StatTile({
+  const _FilterPill({
     required this.label,
-    required this.value,
-    required this.color,
+    required this.selected,
+    required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    return Expanded(
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
-        decoration: BoxDecoration(
-          color: const Color(0xFF171A21),
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: const Color(0xFF262B38)),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              '$value',
-              style: TextStyle(
-                fontSize: 20,
-                fontWeight: FontWeight.w700,
-                color: color,
-              ),
+    return Material(
+      color: selected
+          ? HorizonColors.slate
+          : HorizonColors.creamLight.withValues(alpha: 0.68),
+      borderRadius: BorderRadius.circular(20),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(20),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 15),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(
+              color: selected
+                  ? HorizonColors.slate
+                  : Colors.white.withValues(alpha: 0.56),
             ),
-            Text(
-              label,
-              style: const TextStyle(fontSize: 11.5, color: Color(0xFF9CA3AF)),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+              color: selected ? HorizonColors.inkLight : HorizonColors.inkDark,
             ),
-          ],
+          ),
         ),
       ),
     );

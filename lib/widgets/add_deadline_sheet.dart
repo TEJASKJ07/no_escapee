@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../models/deadline.dart';
+import '../theme/horizon_theme.dart';
 
 class AddDeadlineSheet extends StatefulWidget {
   const AddDeadlineSheet({super.key});
@@ -20,7 +21,7 @@ class _AddDeadlineSheetState extends State<AddDeadlineSheet> {
   @override
   void initState() {
     super.initState();
-    final now = DateTime.now().add(const Duration(hours: 3));
+    final DateTime now = DateTime.now().add(const Duration(hours: 3));
     _dueAt = DateTime(now.year, now.month, now.day, now.hour, 0);
   }
 
@@ -32,8 +33,8 @@ class _AddDeadlineSheetState extends State<AddDeadlineSheet> {
   }
 
   Future<void> _pickDateTime() async {
-    final now = DateTime.now();
-    final pickedDate = await showDatePicker(
+    final DateTime now = DateTime.now();
+    final DateTime? pickedDate = await showDatePicker(
       context: context,
       initialDate: _dueAt,
       firstDate: now.subtract(const Duration(days: 7)),
@@ -41,7 +42,7 @@ class _AddDeadlineSheetState extends State<AddDeadlineSheet> {
     );
     if (!mounted || pickedDate == null) return;
 
-    final pickedTime = await showTimePicker(
+    final TimeOfDay? pickedTime = await showTimePicker(
       context: context,
       initialTime: TimeOfDay.fromDateTime(_dueAt),
     );
@@ -59,15 +60,14 @@ class _AddDeadlineSheetState extends State<AddDeadlineSheet> {
   }
 
   void _submit() {
-    final title = _titleController.text.trim();
+    final String title = _titleController.text.trim();
     if (title.isEmpty) {
       setState(() => _error = 'Enter a task title');
       return;
     }
-    final course = _courseController.text.trim();
-    final id = DateTime.now().microsecondsSinceEpoch.toString();
-    final deadline = Deadline(
-      id: id,
+    final String course = _courseController.text.trim();
+    final Deadline deadline = Deadline(
+      id: DateTime.now().microsecondsSinceEpoch.toString(),
       title: title,
       course: course.isEmpty ? 'General' : course,
       source: _source,
@@ -79,17 +79,17 @@ class _AddDeadlineSheetState extends State<AddDeadlineSheet> {
   }
 
   String _formatDue(DateTime dt) {
-    final m = dt.minute.toString().padLeft(2, '0');
-    final h = dt.hour % 12 == 0 ? 12 : dt.hour % 12;
-    final period = dt.hour >= 12 ? 'PM' : 'AM';
+    final String m = dt.minute.toString().padLeft(2, '0');
+    final int h = dt.hour % 12 == 0 ? 12 : dt.hour % 12;
+    final String period = dt.hour >= 12 ? 'PM' : 'AM';
     return '${dt.day}/${dt.month}/${dt.year} • $h:$m $period';
   }
 
   @override
   Widget build(BuildContext context) {
-    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+    final double bottomInset = MediaQuery.of(context).viewInsets.bottom;
     return Padding(
-      padding: EdgeInsets.fromLTRB(20, 16, 20, bottomInset + 20),
+      padding: EdgeInsets.fromLTRB(20, 14, 20, bottomInset + 22),
       child: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -97,18 +97,23 @@ class _AddDeadlineSheetState extends State<AddDeadlineSheet> {
           children: [
             Center(
               child: Container(
-                width: 36,
+                width: 38,
                 height: 4,
                 margin: const EdgeInsets.only(bottom: 16),
                 decoration: BoxDecoration(
-                  color: const Color(0xFF3E4556),
+                  color: HorizonColors.creamLine,
                   borderRadius: BorderRadius.circular(2),
                 ),
               ),
             ),
             const Text(
-              'New Deadline',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+              'NEW DEADLINE',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 1.2,
+                color: HorizonColors.slateSoft,
+              ),
             ),
             const SizedBox(height: 14),
             TextField(
@@ -117,7 +122,6 @@ class _AddDeadlineSheetState extends State<AddDeadlineSheet> {
               decoration: InputDecoration(
                 labelText: 'Title',
                 errorText: _error,
-                border: const OutlineInputBorder(),
               ),
               onChanged: (_) {
                 if (_error != null) setState(() => _error = null);
@@ -126,20 +130,22 @@ class _AddDeadlineSheetState extends State<AddDeadlineSheet> {
             const SizedBox(height: 12),
             TextField(
               controller: _courseController,
-              decoration: const InputDecoration(
-                labelText: 'Course (optional)',
-                border: OutlineInputBorder(),
-              ),
+              decoration: const InputDecoration(labelText: 'Course (optional)'),
             ),
             const SizedBox(height: 16),
             const Text(
-              'Source',
-              style: TextStyle(fontSize: 12.5, color: Color(0xFF9CA3AF)),
+              'SOURCE',
+              style: TextStyle(
+                fontSize: 10.5,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 1.1,
+                color: HorizonColors.inkMuted,
+              ),
             ),
-            const SizedBox(height: 6),
+            const SizedBox(height: 8),
             Wrap(
               spacing: 8,
-              children: DeadlineSource.values.map((s) {
+              children: DeadlineSource.values.map((DeadlineSource s) {
                 return ChoiceChip(
                   label: Text(s.label),
                   selected: _source == s,
@@ -149,13 +155,18 @@ class _AddDeadlineSheetState extends State<AddDeadlineSheet> {
             ),
             const SizedBox(height: 14),
             const Text(
-              'Priority',
-              style: TextStyle(fontSize: 12.5, color: Color(0xFF9CA3AF)),
+              'PRIORITY',
+              style: TextStyle(
+                fontSize: 10.5,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 1.1,
+                color: HorizonColors.inkMuted,
+              ),
             ),
-            const SizedBox(height: 6),
+            const SizedBox(height: 8),
             Wrap(
               spacing: 8,
-              children: DeadlinePriority.values.map((p) {
+              children: DeadlinePriority.values.map((DeadlinePriority p) {
                 return ChoiceChip(
                   label: Text(p.label),
                   selected: _priority == p,
@@ -177,6 +188,9 @@ class _AddDeadlineSheetState extends State<AddDeadlineSheet> {
               width: double.infinity,
               child: FilledButton(
                 onPressed: _submit,
+                style: FilledButton.styleFrom(
+                  backgroundColor: HorizonColors.terracotta,
+                ),
                 child: const Text('Add Deadline'),
               ),
             ),

@@ -1,7 +1,7 @@
-//Opens when you tap any card. Supports changing priority, quick snoozing (+15m, +1h, +3h, Tomorrow 9 AM), picking a custom due date/time, marking done in one tap, or deleting:
 import 'package:flutter/material.dart';
 
 import '../models/deadline.dart';
+import '../theme/horizon_theme.dart';
 
 class DeadlineDetailResult {
   final Deadline? updated;
@@ -34,50 +34,39 @@ class _DeadlineDetailSheetState extends State<DeadlineDetailSheet> {
     _draft = widget.deadline;
   }
 
-  Color _priorityColor(DeadlinePriority priority) {
-    switch (priority) {
-      case DeadlinePriority.critical:
-        return const Color(0xFFFF5A5F);
-      case DeadlinePriority.high:
-        return const Color(0xFFF5A623);
-      case DeadlinePriority.normal:
-        return const Color(0xFF38BDF8);
+  Color _accentFor(Deadline d) {
+    if (d.isDone) return HorizonColors.sage;
+    if (d.isOverdueAt(widget.now) || d.priority == DeadlinePriority.critical) {
+      return HorizonColors.terracotta;
     }
-  }
-
-  Color _sourceColor(DeadlineSource source) {
-    switch (source) {
-      case DeadlineSource.lms:
-        return const Color(0xFF60A5FA);
-      case DeadlineSource.teams:
-        return const Color(0xFFA78BFA);
-      case DeadlineSource.turnitin:
-        return const Color(0xFFFB7185);
-    }
+    if (d.priority == DeadlinePriority.high) return HorizonColors.apricot;
+    return HorizonColors.slateSoft;
   }
 
   void _snooze(Duration offset) {
-    final now = DateTime.now();
-    final base = _draft.dueAt.isBefore(now) ? now : _draft.dueAt;
+    final DateTime now = DateTime.now();
+    final DateTime base = _draft.dueAt.isBefore(now) ? now : _draft.dueAt;
     setState(() {
       _draft = _draft.copyWith(dueAt: base.add(offset), isDone: false);
     });
   }
 
   void _snoozeTomorrowMorning() {
-    final now = DateTime.now();
-    final tomorrow = DateTime(now.year, now.month, now.day + 1, 9, 0);
+    final DateTime now = DateTime.now();
+    final DateTime tomorrow = DateTime(now.year, now.month, now.day + 1, 9, 0);
     setState(() {
       _draft = _draft.copyWith(dueAt: tomorrow, isDone: false);
     });
   }
 
   Future<void> _pickDateTime() async {
-    final now = DateTime.now();
-    final minDate = now.subtract(const Duration(days: 7));
-    final initial = _draft.dueAt.isBefore(minDate) ? now : _draft.dueAt;
+    final DateTime now = DateTime.now();
+    final DateTime minDate = now.subtract(const Duration(days: 7));
+    final DateTime initial = _draft.dueAt.isBefore(minDate)
+        ? now
+        : _draft.dueAt;
 
-    final pickedDate = await showDatePicker(
+    final DateTime? pickedDate = await showDatePicker(
       context: context,
       initialDate: initial,
       firstDate: minDate,
@@ -85,7 +74,7 @@ class _DeadlineDetailSheetState extends State<DeadlineDetailSheet> {
     );
     if (!mounted || pickedDate == null) return;
 
-    final pickedTime = await showTimePicker(
+    final TimeOfDay? pickedTime = await showTimePicker(
       context: context,
       initialTime: TimeOfDay.fromDateTime(_draft.dueAt),
     );
@@ -104,38 +93,13 @@ class _DeadlineDetailSheetState extends State<DeadlineDetailSheet> {
     });
   }
 
-  void _toggleDoneAndClose() {
-    Navigator.pop(
-      context,
-      DeadlineDetailResult.update(_draft.copyWith(isDone: !_draft.isDone)),
-    );
-  }
-
-  void _saveAndClose() {
-    Navigator.pop(context, DeadlineDetailResult.update(_draft));
-  }
-
-  void _deleteAndClose() {
-    Navigator.pop(context, const DeadlineDetailResult.delete());
-  }
-
   @override
   Widget build(BuildContext context) {
-    final overdue = _draft.isOverdueAt(widget.now);
-    final accent = _draft.isDone
-        ? const Color(0xFF22C55E)
-        : overdue
-        ? const Color(0xFFFF5A5F)
-        : _priorityColor(_draft.priority);
-    final sourceTint = _sourceColor(_draft.source);
+    final Color accent = _accentFor(_draft);
+    final double bottomInset = MediaQuery.of(context).viewInsets.bottom;
 
     return Padding(
-      padding: EdgeInsets.fromLTRB(
-        20,
-        14,
-        20,
-        MediaQuery.of(context).viewInsets.bottom + 24,
-      ),
+      padding: EdgeInsets.fromLTRB(20, 14, 20, bottomInset + 24),
       child: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -143,20 +107,26 @@ class _DeadlineDetailSheetState extends State<DeadlineDetailSheet> {
           children: [
             Center(
               child: Container(
-                width: 36,
+                width: 38,
                 height: 4,
                 margin: const EdgeInsets.only(bottom: 16),
                 decoration: BoxDecoration(
-                  color: const Color(0xFF3E4556),
+                  color: HorizonColors.creamLine,
                   borderRadius: BorderRadius.circular(2),
                 ),
               ),
             ),
             Row(
               children: [
-                _Pill(text: _draft.source.label, color: sourceTint),
+                _TagPill(
+                  text: _draft.source.label.toUpperCase(),
+                  color: HorizonColors.slate,
+                ),
                 const SizedBox(width: 8),
-                _Pill(text: _draft.remainingLabel(widget.now), color: accent),
+                _TagPill(
+                  text: _draft.remainingLabel(widget.now),
+                  color: accent,
+                ),
               ],
             ),
             const SizedBox(height: 12),
@@ -165,27 +135,31 @@ class _DeadlineDetailSheetState extends State<DeadlineDetailSheet> {
               style: const TextStyle(
                 fontSize: 20,
                 fontWeight: FontWeight.w700,
-                color: Color(0xFFF3F4F6),
+                color: HorizonColors.inkDark,
               ),
             ),
             const SizedBox(height: 4),
             Text(
-              '${_draft.course} • ${_draft.dueLabel}',
-              style: const TextStyle(fontSize: 13, color: Color(0xFF9CA3AF)),
+              '${_draft.course}  •  ${_draft.dueLabel}',
+              style: const TextStyle(
+                fontSize: 13,
+                color: HorizonColors.inkMuted,
+              ),
             ),
-            const SizedBox(height: 20),
+            const Divider(height: 28, color: HorizonColors.creamLine),
             const Text(
-              'Priority',
+              'PRIORITY',
               style: TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w600,
-                color: Color(0xFF9CA3AF),
+                fontSize: 10.5,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 1.1,
+                color: HorizonColors.inkMuted,
               ),
             ),
             const SizedBox(height: 8),
             Wrap(
               spacing: 8,
-              children: DeadlinePriority.values.map((p) {
+              children: DeadlinePriority.values.map((DeadlinePriority p) {
                 return ChoiceChip(
                   label: Text(p.label),
                   selected: _draft.priority == p,
@@ -197,11 +171,12 @@ class _DeadlineDetailSheetState extends State<DeadlineDetailSheet> {
             ),
             const SizedBox(height: 18),
             const Text(
-              'Snooze Reminder',
+              'SNOOZE REMINDER',
               style: TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w600,
-                color: Color(0xFF9CA3AF),
+                fontSize: 10.5,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 1.1,
+                color: HorizonColors.inkMuted,
               ),
             ),
             const SizedBox(height: 8),
@@ -240,7 +215,17 @@ class _DeadlineDetailSheetState extends State<DeadlineDetailSheet> {
             SizedBox(
               width: double.infinity,
               child: FilledButton.icon(
-                onPressed: _toggleDoneAndClose,
+                onPressed: () => Navigator.pop(
+                  context,
+                  DeadlineDetailResult.update(
+                    _draft.copyWith(isDone: !_draft.isDone),
+                  ),
+                ),
+                style: FilledButton.styleFrom(
+                  backgroundColor: _draft.isDone
+                      ? HorizonColors.slate
+                      : HorizonColors.terracotta,
+                ),
                 icon: Icon(
                   _draft.isDone ? Icons.replay : Icons.check_circle_outline,
                   size: 18,
@@ -253,10 +238,15 @@ class _DeadlineDetailSheetState extends State<DeadlineDetailSheet> {
               children: [
                 Expanded(
                   child: OutlinedButton.icon(
-                    onPressed: _deleteAndClose,
+                    onPressed: () => Navigator.pop(
+                      context,
+                      const DeadlineDetailResult.delete(),
+                    ),
                     style: OutlinedButton.styleFrom(
-                      foregroundColor: const Color(0xFFFF5A5F),
-                      side: const BorderSide(color: Color(0x66FF5A5F)),
+                      foregroundColor: HorizonColors.terracotta,
+                      side: BorderSide(
+                        color: HorizonColors.terracotta.withValues(alpha: 0.45),
+                      ),
                     ),
                     icon: const Icon(Icons.delete_outline, size: 18),
                     label: const Text('Delete'),
@@ -264,8 +254,11 @@ class _DeadlineDetailSheetState extends State<DeadlineDetailSheet> {
                 ),
                 const SizedBox(width: 10),
                 Expanded(
-                  child: FilledButton.tonal(
-                    onPressed: _saveAndClose,
+                  child: FilledButton(
+                    onPressed: () => Navigator.pop(
+                      context,
+                      DeadlineDetailResult.update(_draft),
+                    ),
                     child: const Text('Save Changes'),
                   ),
                 ),
@@ -278,25 +271,26 @@ class _DeadlineDetailSheetState extends State<DeadlineDetailSheet> {
   }
 }
 
-class _Pill extends StatelessWidget {
+class _TagPill extends StatelessWidget {
   final String text;
   final Color color;
 
-  const _Pill({required this.text, required this.color});
+  const _TagPill({required this.text, required this.color});
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       decoration: BoxDecoration(
         color: color.withValues(alpha: 0.14),
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(10),
       ),
       child: Text(
         text,
         style: TextStyle(
-          fontSize: 11.5,
-          fontWeight: FontWeight.w600,
+          fontSize: 10.5,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 0.6,
           color: color,
         ),
       ),

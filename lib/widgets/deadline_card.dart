@@ -1,6 +1,9 @@
+import 'dart:ui' show ImageFilter;
+
 import 'package:flutter/material.dart';
 
 import '../models/deadline.dart';
+import '../theme/horizon_theme.dart';
 
 class DeadlineCard extends StatelessWidget {
   final Deadline deadline;
@@ -16,181 +19,138 @@ class DeadlineCard extends StatelessWidget {
     this.onTap,
   });
 
-  Color get _accentColor {
-    if (deadline.isDone) return const Color(0xFF3E4556);
+  Color get _statusColor {
+    if (deadline.isDone) return HorizonColors.sage;
     if (deadline.isOverdueAt(now) ||
         deadline.priority == DeadlinePriority.critical) {
-      return const Color(0xFFFF5A5F);
+      return HorizonColors.terracotta;
     }
     if (deadline.priority == DeadlinePriority.high) {
-      return const Color(0xFFF5A623);
+      return HorizonColors.apricot;
     }
-    return const Color(0xFF38BDF8);
-  }
-
-  Color get _sourceTint {
-    switch (deadline.source) {
-      case DeadlineSource.lms:
-        return const Color(0xFF60A5FA);
-      case DeadlineSource.teams:
-        return const Color(0xFFA78BFA);
-      case DeadlineSource.turnitin:
-        return const Color(0xFFFB7185);
-    }
+    return HorizonColors.slateSoft;
   }
 
   @override
   Widget build(BuildContext context) {
-    final overdue = deadline.isOverdueAt(now);
-    final showAlarm =
-        !deadline.isDone &&
-        (overdue || deadline.priority == DeadlinePriority.critical);
+    final bool overdue = deadline.isOverdueAt(now);
+    final Color surfaceColor = deadline.isDone
+        ? HorizonColors.creamLight.withValues(alpha: 0.48)
+        : HorizonColors.creamLight.withValues(alpha: 0.78);
+    final Color borderColor = overdue
+        ? HorizonColors.terracotta.withValues(alpha: 0.48)
+        : Colors.white.withValues(alpha: 0.52);
 
-    return Container(
-      decoration: BoxDecoration(
-        color: deadline.isDone
-            ? const Color(0xFF13161C)
-            : const Color(0xFF171A21),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: overdue ? const Color(0x66FF5A5F) : const Color(0xFF262B38),
-        ),
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(13),
-        child: Material(
-          color: Colors.transparent,
-          child: InkWell(
-            onTap: onTap,
-            child: Stack(
-              children: [
-                Positioned(
-                  left: 0,
-                  top: 0,
-                  bottom: 0,
-                  child: Container(width: 4, color: _accentColor),
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 12, 14, 12),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      IconButton(
-                        onPressed: onToggleDone,
-                        visualDensity: VisualDensity.compact,
-                        icon: Icon(
-                          deadline.isDone
-                              ? Icons.check_circle
-                              : Icons.radio_button_unchecked,
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(18),
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+        child: Container(
+          decoration: BoxDecoration(
+            color: surfaceColor,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: borderColor),
+            boxShadow: const <BoxShadow>[
+              BoxShadow(
+                color: Color(0x14131E23),
+                blurRadius: 14,
+                offset: Offset(0, 6),
+              ),
+            ],
+          ),
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              onTap: onTap,
+              borderRadius: BorderRadius.circular(18),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(8, 12, 14, 12),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    IconButton(
+                      onPressed: onToggleDone,
+                      icon: Container(
+                        width: 24,
+                        height: 24,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
                           color: deadline.isDone
-                              ? const Color(0xFF22C55E)
-                              : _accentColor,
-                          size: 24,
+                              ? HorizonColors.slate
+                              : Colors.white.withValues(alpha: 0.35),
+                          border: Border.all(
+                            color: deadline.isDone
+                                ? HorizonColors.slate
+                                : _statusColor,
+                            width: 1.8,
+                          ),
+                        ),
+                        child: deadline.isDone
+                            ? const Icon(
+                                Icons.check,
+                                size: 14,
+                                color: HorizonColors.inkLight,
+                              )
+                            : null,
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            deadline.title,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w600,
+                              color: deadline.isDone
+                                  ? HorizonColors.inkMuted
+                                  : HorizonColors.inkDark,
+                              decoration: deadline.isDone
+                                  ? TextDecoration.lineThrough
+                                  : null,
+                            ),
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            '${deadline.course}  ·  ${deadline.source.label}  ·  ${deadline.dueLabel}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              color: HorizonColors.inkMuted,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: _statusColor.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Text(
+                        deadline.remainingLabel(now),
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: _statusColor,
                         ),
                       ),
-                      const SizedBox(width: 4),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    deadline.title,
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.w600,
-                                      color: deadline.isDone
-                                          ? const Color(0xFF6B7280)
-                                          : const Color(0xFFF3F4F6),
-                                      decoration: deadline.isDone
-                                          ? TextDecoration.lineThrough
-                                          : null,
-                                    ),
-                                  ),
-                                ),
-                                if (showAlarm)
-                                  const Padding(
-                                    padding: EdgeInsets.only(left: 6),
-                                    child: Icon(
-                                      Icons.notifications_active,
-                                      size: 16,
-                                      color: Color(0xFFFF5A5F),
-                                    ),
-                                  ),
-                              ],
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              deadline.course,
-                              style: const TextStyle(
-                                fontSize: 12.5,
-                                color: Color(0xFF9CA3AF),
-                              ),
-                            ),
-                            const SizedBox(height: 10),
-                            Wrap(
-                              spacing: 8,
-                              runSpacing: 6,
-                              crossAxisAlignment: WrapCrossAlignment.center,
-                              children: [
-                                _Badge(
-                                  text: deadline.source.label,
-                                  color: _sourceTint,
-                                ),
-                                _Badge(
-                                  text: deadline.remainingLabel(now),
-                                  color: deadline.isDone
-                                      ? const Color(0xFF6B7280)
-                                      : _accentColor,
-                                ),
-                                Text(
-                                  deadline.dueLabel,
-                                  style: const TextStyle(
-                                    fontSize: 11.5,
-                                    color: Color(0xFF6B7280),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
-              ],
+              ),
             ),
           ),
-        ),
-      ),
-    );
-  }
-}
-
-class _Badge extends StatelessWidget {
-  final String text;
-  final Color color;
-
-  const _Badge({required this.text, required this.color});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.14),
-        borderRadius: BorderRadius.circular(6),
-      ),
-      child: Text(
-        text,
-        style: TextStyle(
-          fontSize: 11,
-          fontWeight: FontWeight.w600,
-          color: color,
         ),
       ),
     );

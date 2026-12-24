@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../models/alert_settings.dart';
+import '../theme/horizon_theme.dart';
+import '../widgets/horizon_backdrop.dart';
 
 class SettingsScreen extends StatefulWidget {
   final AlertSettings initialSettings;
@@ -12,7 +14,7 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
-  static const List<int> _intervals = [5, 15, 30, 60];
+  static const List<int> _intervals = <int>[5, 15, 30, 60];
 
   late AlertSettings _draft;
   late final TextEditingController _icsController;
@@ -31,20 +33,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   void _closeWithResult() {
-    final updated = _draft.copyWith(lmsIcsUrl: _icsController.text.trim());
+    final AlertSettings updated = _draft.copyWith(
+      lmsIcsUrl: _icsController.text.trim(),
+    );
     Navigator.pop(context, updated);
   }
 
   String _formatHour(int hour) {
-    final normalized = hour % 24;
-    final h = normalized % 12 == 0 ? 12 : normalized % 12;
-    final period = normalized >= 12 ? 'PM' : 'AM';
+    final int normalized = hour % 24;
+    final int h = normalized % 12 == 0 ? 12 : normalized % 12;
+    final String period = normalized >= 12 ? 'PM' : 'AM';
     return '$h:00 $period';
   }
 
   Future<void> _pickHour({required bool isStart}) async {
-    final current = isStart ? _draft.quietStartHour : _draft.quietEndHour;
-    final picked = await showTimePicker(
+    final int current = isStart ? _draft.quietStartHour : _draft.quietEndHour;
+    final TimeOfDay? picked = await showTimePicker(
       context: context,
       initialTime: TimeOfDay(hour: current, minute: 0),
     );
@@ -59,7 +63,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final pending = _draft.pendingPermissionsCount;
+    final int pending = _draft.pendingPermissionsCount;
 
     return PopScope(
       canPop: false,
@@ -72,52 +76,76 @@ class _SettingsScreenState extends State<SettingsScreen> {
             'Sources & Alerts',
             style: TextStyle(fontWeight: FontWeight.w700),
           ),
-          backgroundColor: const Color(0xFF0E1015),
-          surfaceTintColor: Colors.transparent,
           actions: [
-            TextButton(onPressed: _closeWithResult, child: const Text('Save')),
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: TextButton(
+                onPressed: _closeWithResult,
+                child: const Text(
+                  'Save',
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
+              ),
+            ),
           ],
         ),
         body: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+          padding: const EdgeInsets.fromLTRB(16, 6, 16, 32),
           children: [
-            if (pending > 0)
-              Container(
-                margin: const EdgeInsets.only(bottom: 16),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 12,
-                ),
-                decoration: BoxDecoration(
-                  color: const Color(0x1FF5A623),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: const Color(0x4DF5A623)),
-                ),
-                child: Row(
+            ClipRRect(
+              borderRadius: BorderRadius.circular(24),
+              child: SizedBox(
+                height: 112,
+                child: Stack(
                   children: [
-                    const Icon(
-                      Icons.warning_amber_rounded,
-                      color: Color(0xFFF5A623),
-                      size: 20,
+                    Positioned.fill(
+                      child: HorizonBackdrop(
+                        mood: pending > 0
+                            ? HorizonMood.sunset
+                            : HorizonMood.calm,
+                      ),
                     ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        '$pending of 4 alert permissions pending',
-                        style: const TextStyle(
-                          color: Color(0xFFFDE68A),
-                          fontWeight: FontWeight.w600,
-                        ),
+                    Padding(
+                      padding: const EdgeInsets.all(18),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Text(
+                            pending > 0
+                                ? '$pending OF 4 PERMISSIONS PENDING'
+                                : 'SYSTEM READY',
+                            style: const TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 1.2,
+                              color: HorizonColors.inkDark,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            pending > 0
+                                ? 'Finish alert setup before exams'
+                                : 'All alert permissions granted',
+                            style: const TextStyle(
+                              fontSize: 16.5,
+                              fontWeight: FontWeight.w700,
+                              color: HorizonColors.inkDark,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ],
                 ),
               ),
+            ),
+            const SizedBox(height: 20),
             const _SectionLabel(title: 'DEADLINE SOURCES'),
             const SizedBox(height: 8),
             _Panel(
               child: Padding(
-                padding: const EdgeInsets.all(14),
+                padding: const EdgeInsets.all(16),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -127,22 +155,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       decoration: const InputDecoration(
                         labelText: 'LMS .ics Feed URL',
                         hintText: 'https://.../calendar/export_execute.php',
-                        border: OutlineInputBorder(),
                         prefixIcon: Icon(Icons.link, size: 20),
                       ),
                     ),
                     const SizedBox(height: 10),
                     const Text(
-                      'Moodle/Canvas subscription link polled by Cloud Functions once backend sync is connected.',
-                      style: TextStyle(fontSize: 12, color: Color(0xFF9CA3AF)),
+                      'Moodle or Canvas subscription link polled by Cloud Functions once backend sync is connected.',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: HorizonColors.inkMuted,
+                      ),
                     ),
-                    const Divider(height: 24, color: Color(0xFF262B38)),
+                    const Divider(height: 24, color: HorizonColors.creamLine),
                     const Row(
                       children: [
                         Icon(
                           Icons.mark_email_read_outlined,
                           size: 20,
-                          color: Color(0xFFA78BFA),
+                          color: HorizonColors.slate,
                         ),
                         SizedBox(width: 10),
                         Expanded(
@@ -151,13 +181,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             children: [
                               Text(
                                 'Teams & Turnitin Webhook',
-                                style: TextStyle(fontWeight: FontWeight.w600),
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w600,
+                                  color: HorizonColors.inkDark,
+                                ),
                               ),
                               Text(
                                 'Forwards assignment emails to Firestore',
                                 style: TextStyle(
                                   fontSize: 12,
-                                  color: Color(0xFF9CA3AF),
+                                  color: HorizonColors.inkMuted,
                                 ),
                               ),
                             ],
@@ -188,7 +221,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     title: const Text('Persistent reminders'),
                     subtitle: const Text('Keep re-posting until marked done'),
                   ),
-                  const Divider(height: 1, color: Color(0xFF262B38)),
+                  const Divider(height: 1, color: HorizonColors.creamLine),
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
                     child: Column(
@@ -198,13 +231,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           'Repeat interval (under 2h remaining)',
                           style: TextStyle(
                             fontSize: 12.5,
-                            color: Color(0xFF9CA3AF),
+                            color: HorizonColors.inkMuted,
                           ),
                         ),
                         const SizedBox(height: 8),
                         Wrap(
                           spacing: 8,
-                          children: _intervals.map((mins) {
+                          children: _intervals.map((int mins) {
                             return ChoiceChip(
                               label: Text('${mins}m'),
                               selected: _draft.repeatIntervalMinutes == mins,
@@ -223,7 +256,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ],
                     ),
                   ),
-                  const Divider(height: 1, color: Color(0xFF262B38)),
+                  const Divider(height: 1, color: HorizonColors.creamLine),
                   SwitchListTile(
                     value: _draft.quietHoursEnabled,
                     onChanged: (bool value) {
@@ -281,7 +314,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       );
                     },
                   ),
-                  const Divider(height: 1, color: Color(0xFF262B38)),
+                  const Divider(height: 1, color: HorizonColors.creamLine),
                   _PermissionTile(
                     title: 'Exact Alarms',
                     subtitle: 'SCHEDULE_EXACT_ALARM',
@@ -294,7 +327,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       );
                     },
                   ),
-                  const Divider(height: 1, color: Color(0xFF262B38)),
+                  const Divider(height: 1, color: HorizonColors.creamLine),
                   _PermissionTile(
                     title: 'Full-Screen Alerts',
                     subtitle: 'USE_FULL_SCREEN_INTENT',
@@ -307,7 +340,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       );
                     },
                   ),
-                  const Divider(height: 1, color: Color(0xFF262B38)),
+                  const Divider(height: 1, color: HorizonColors.creamLine),
                   _PermissionTile(
                     title: 'Unrestricted Battery',
                     subtitle: 'Ignore battery optimizations',
@@ -338,14 +371,14 @@ class _SectionLabel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.only(left: 4),
+      padding: const EdgeInsets.only(left: 6),
       child: Text(
         title,
         style: const TextStyle(
-          fontSize: 11.5,
+          fontSize: 10.5,
           fontWeight: FontWeight.w700,
-          letterSpacing: 0.8,
-          color: Color(0xFF6B7280),
+          letterSpacing: 1.2,
+          color: HorizonColors.slateSoft,
         ),
       ),
     );
@@ -361,11 +394,18 @@ class _Panel extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       decoration: BoxDecoration(
-        color: const Color(0xFF171A21),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: const Color(0xFF262B38)),
+        color: HorizonColors.cream,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: HorizonColors.creamLine),
+        boxShadow: const <BoxShadow>[
+          BoxShadow(
+            color: Color(0x12243841),
+            blurRadius: 14,
+            offset: Offset(0, 6),
+          ),
+        ],
       ),
-      child: ClipRRect(borderRadius: BorderRadius.circular(13), child: child),
+      child: ClipRRect(borderRadius: BorderRadius.circular(19), child: child),
     );
   }
 }
@@ -390,13 +430,16 @@ class _PermissionTile extends StatelessWidget {
       onChanged: onChanged,
       secondary: Icon(
         granted ? Icons.check_circle : Icons.error_outline,
-        color: granted ? const Color(0xFF22C55E) : const Color(0xFFF5A623),
+        color: granted ? HorizonColors.slate : HorizonColors.terracotta,
         size: 22,
       ),
-      title: Text(title, style: const TextStyle(fontSize: 14.5)),
+      title: Text(
+        title,
+        style: const TextStyle(fontSize: 14.5, color: HorizonColors.inkDark),
+      ),
       subtitle: Text(
         subtitle,
-        style: const TextStyle(fontSize: 11.5, color: Color(0xFF6B7280)),
+        style: const TextStyle(fontSize: 11.5, color: HorizonColors.inkMuted),
       ),
     );
   }
@@ -410,17 +453,18 @@ class _StatusBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
       decoration: BoxDecoration(
-        color: const Color(0xFF262B38),
-        borderRadius: BorderRadius.circular(6),
+        color: HorizonColors.creamDeep,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: HorizonColors.creamLine),
       ),
       child: Text(
         text,
         style: const TextStyle(
-          fontSize: 11,
+          fontSize: 10.5,
           fontWeight: FontWeight.w600,
-          color: Color(0xFF9CA3AF),
+          color: HorizonColors.slateSoft,
         ),
       ),
     );
