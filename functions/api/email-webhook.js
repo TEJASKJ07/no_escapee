@@ -40,7 +40,15 @@ module.exports = async function handler(req, res) {
         return;
     }
 
-    const { uid, subject, body = '', from = '', dueAt } = req.body || {};
+    const {
+        uid,
+        subject,
+        body = '',
+        from = '',
+        dueAt,
+        source: explicitSource,
+        course: explicitCourse,
+    } = req.body || {};
     if (!uid || !subject) {
         res.status(400).json({ error: 'uid and subject are required' });
         return;
@@ -49,7 +57,11 @@ module.exports = async function handler(req, res) {
     try {
         initFirebaseAdmin();
 
-        const source = detectSource(String(from), String(subject), String(body));
+        const allowedSources = ['lms', 'teams', 'turnitin'];
+        const normalizedSource = String(explicitSource || '').toLowerCase();
+        const source = allowedSources.includes(normalizedSource)
+            ? normalizedSource
+            : detectSource(String(from), String(subject), String(body));
         const isoDue =
             (dueAt && extractDueDate(String(dueAt))) ||
             extractDueDate(`${subject} ${body}`);
@@ -70,9 +82,16 @@ module.exports = async function handler(req, res) {
 
         const existing = await ref.get();
         const title = String(subject).trim().slice(0, 140);
+        const defaultCourse =
+            source === 'turnitin'
+                ? 'Turnitin'
+                : source === 'lms'
+                    ? 'LMS'
+                    : 'Teams Assignment';
+        const course = String(explicitCourse || defaultCourse).trim().slice(0, 80);
         const payload = {
             title,
-            course: source === 'turnitin' ? 'Turnitin' : 'Teams Assignment',
+            course: course || defaultCourse,
             source,
             dueAt: Timestamp.fromDate(due),
             priority: due.getTime() - Date.now() <= 86400000 ? 'critical' : 'high',

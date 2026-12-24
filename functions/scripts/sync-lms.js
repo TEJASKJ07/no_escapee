@@ -38,10 +38,15 @@ async function run() {
         .collection('users')
         .where('lmsIcsUrl', '!=', '')
         .get();
+    console.log(`Found ${usersSnap.docs.length} user(s) with lmsIcsUrl`);
 
+    let synced = 0;
     for (const userDoc of usersSnap.docs) {
         const icsUrl = String(userDoc.data().lmsIcsUrl || '').trim();
-        if (!icsUrl.startsWith('http')) continue;
+        if (!icsUrl.startsWith('http')) {
+            console.log(`Skipping ${userDoc.id}: invalid lmsIcsUrl`);
+            continue;
+        }
 
         let events;
         try {
@@ -52,9 +57,12 @@ async function run() {
         }
 
         const col = userDoc.ref.collection('deadlines');
+        const vevents = Object.values(events).filter(
+            (ev) => ev && ev.type === 'VEVENT'
+        );
+        console.log(`User ${userDoc.id}: fetched ${vevents.length} VEVENT(s)`);
 
-        for (const ev of Object.values(events)) {
-            if (!ev || ev.type !== 'VEVENT') continue;
+        for (const ev of vevents) {
             const due = ev.start instanceof Date ? ev.start : new Date(ev.start);
             if (Number.isNaN(due.getTime())) continue;
             if (due.getTime() < nowMs - 86400000 * 7) continue;
@@ -84,8 +92,11 @@ async function run() {
                     dueAtMillis: due.getTime(),
                 });
             }
+            synced++;
+            console.log(`Synced [${existing.exists ? 'updated' : 'new'}]: ${title} (${due.toISOString()})`);
         }
     }
+    console.log(`Done. Total synced: ${synced}`);
 }
 
 run()
