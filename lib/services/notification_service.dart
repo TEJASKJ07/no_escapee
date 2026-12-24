@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
@@ -25,11 +26,13 @@ Future<void> notificationTapBackground(NotificationResponse response) async {
         jsonDecode(payload) as Map<String, dynamic>;
     final String? deadlineId = data['deadlineId'] as String?;
     final int? notifId = (data['notificationId'] as num?)?.toInt();
-    if (deadlineId == null || notifId == null) return;
+    if (deadlineId == null) return;
 
     final FlutterLocalNotificationsPlugin plugin =
         FlutterLocalNotificationsPlugin();
-    await NotificationService.cancelSlots(plugin, notifId);
+    final int stableId =
+        notifId ?? NotificationService.notificationIdFor(deadlineId);
+    await NotificationService.cancelSlots(plugin, stableId);
 
     if (Firebase.apps.isEmpty) {
       await Firebase.initializeApp(
@@ -39,7 +42,25 @@ Future<void> notificationTapBackground(NotificationResponse response) async {
     final String? uid = FirebaseAuth.instance.currentUser?.uid;
     if (uid == null) return;
     await FirestoreService().setDone(uid, deadlineId, true);
-  } catch (_) {}
+
+    final FirebaseFirestore db = FirebaseFirestore.instance;
+    final DocumentSnapshot<Map<String, dynamic>> userDoc =
+        await db.collection('users').doc(uid).get();
+    final AlertSettings settings = AlertSettings.fromMap(userDoc.data());
+    final QuerySnapshot<Map<String, dynamic>> snap =
+        await db.collection('users').doc(uid).collection('deadlines').get();
+    final List<Deadline> deadlines =
+        snap.docs.map(Deadline.fromFirestore).toList();
+
+    await NotificationService.instance.init();
+    await NotificationService.instance.syncAll(
+      deadlines,
+      settings,
+      force: true,
+    );
+  } catch (err) {
+    debugPrint('notificationTapBackground error: $err');
+  }
 }
 
 class NotificationService {
@@ -47,13 +68,17 @@ class NotificationService {
 
   static final NotificationService instance = NotificationService._();
 
-  static const String channelId = 'no_escapee_urgent';
+  static const String channelId = 'no_escapee_persistent_v2';
   static const String channelName = 'Priority Deadlines';
   static const String channelDesc =
-      'Persistent escalating reminders for upcoming and overdue deadlines';
+      'Grouped persistent reminders for all pending and overdue deadlines';
+  static const String groupKey = 'no_escapee_pending';
   static const String markDoneActionId = 'mark_done';
-  static const int _slotsPerDeadline = 20;
-  static const int _maxWindowDays = 14;
+
+  static const int _summaryId = 0;
+  static const int _summaryWaveBase = 800000;
+  static const int _slotsPerDeadline = 12;
+  static const int _maxRepeatWaves = 8;
   static const int _maxTotalAlarms = 400;
   static const int _testAlarmId = 900001;
 
@@ -65,15 +90,23 @@ class NotificationService {
   bool get _isSupported =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
-  static int _baseSlot(int notificationId) {
-    return ((notificationId.abs() % 40000) + 1) * _slotsPerDeadline;
+  static int notificationIdFor(String key) {
+    int hash = 17;
+    for (final int unit in key.codeUnits) {
+      hash = ((hash * 31) + unit) & 0x7fffffff;
+    }
+    return hash == 0 ? 1 : hash;
+  }
+
+  static int _baseSlot(int stableId) {
+    return ((stableId.abs() % 40000) + 1) * _slotsPerDeadline;
   }
 
   static Future<void> cancelSlots(
     FlutterLocalNotificationsPlugin plugin,
-    int notificationId,
+    int stableId,
   ) async {
-    final int base = _baseSlot(notificationId);
+    final int base = _baseSlot(stableId);
     for (int offset = 0; offset < _slotsPerDeadline; offset++) {
       await plugin.cancel(id: base + offset);
     }
@@ -150,10 +183,16 @@ class NotificationService {
     await android?.requestExactAlarmsPermission();
   }
 
-  Future<void> cancelForDeadline(int notificationId) async {
+  Future<void> cancelForDeadline(
+    int notificationId, {
+    String? deadlineId,
+  }) async {
     if (!_isSupported) return;
     await init();
-    await cancelSlots(_plugin, notificationId);
+    final int stableId =
+        deadlineId != null ? notificationIdFor(deadlineId) : notificationId;
+    await cancelSlots(_plugin, stableId);
+    _lastFingerprint = null;
   }
 
   Future<void> scheduleTestAlert() async {
@@ -167,10 +206,11 @@ class NotificationService {
       title: 'NoEscapee Test Alert',
       body: 'Persistent alarm channel is active',
       scheduledDate: when,
-      notificationDetails: _buildDetails(
+      notificationDetails: _buildItemDetails(
         ongoing: true,
         fullScreen: false,
         includeMarkDone: false,
+        useGroup: false,
       ),
       androidScheduleMode: exact
           ? AndroidScheduleMode.exactAllowWhileIdle
@@ -180,20 +220,20 @@ class NotificationService {
 
   Future<void> syncAll(
     List<Deadline> deadlines,
-    AlertSettings settings,
-  ) async {
+    AlertSettings settings, {
+    bool force = false,
+  }) async {
     if (!_isSupported) return;
     await init();
 
     final DateTime now = DateTime.now();
-    final DateTime horizon = now.add(const Duration(days: _maxWindowDays));
     final List<Deadline> active = deadlines
-        .where((Deadline d) => !d.isDone && d.dueAt.isBefore(horizon))
+        .where((Deadline d) => !d.isDone)
         .toList()
       ..sort((Deadline a, Deadline b) => a.dueAt.compareTo(b.dueAt));
 
     final String fingerprint = _buildFingerprint(active, settings, now);
-    if (fingerprint == _lastFingerprint) return;
+    if (!force && fingerprint == _lastFingerprint) return;
     _lastFingerprint = fingerprint;
 
     await _plugin.cancelAll();
@@ -204,141 +244,133 @@ class NotificationService {
         ? AndroidScheduleMode.exactAllowWhileIdle
         : AndroidScheduleMode.inexactAllowWhileIdle;
     final int intervalMins = settings.repeatIntervalMinutes.clamp(5, 120);
-    int scheduledCount = 0;
+    final int overdueCount =
+        active.where((Deadline d) => d.isOverdueAt(now)).length;
+    final bool hasUrgent = active.any(
+      (Deadline d) =>
+          d.isOverdueAt(now) || d.priority == DeadlinePriority.critical,
+    );
 
+    final String summaryTitle = overdueCount > 0
+        ? '${active.length} pending ($overdueCount overdue)'
+        : '${active.length} pending deadline${active.length == 1 ? '' : 's'}';
+    final List<String> summaryLines = active.map((Deadline d) {
+      final bool isOverdue = d.isOverdueAt(now);
+      final String prefix = isOverdue ? 'OVERDUE: ' : '';
+      return '$prefix${d.title} · ${d.remainingLabel(now)}';
+    }).toList();
+    final String summaryBody = active.map((Deadline d) => d.title).join(', ');
+
+    // 1. Post every pending deadline immediately in the same batch.
     for (final Deadline d in active) {
-      if (scheduledCount >= _maxTotalAlarms) break;
-      final int base = _baseSlot(d.notificationId);
+      final int stableId = notificationIdFor(d.id);
+      final int base = _baseSlot(stableId);
+      final bool isOverdue = d.isOverdueAt(now);
       final String payload = jsonEncode(<String, dynamic>{
         'deadlineId': d.id,
-        'notificationId': d.notificationId,
+        'notificationId': stableId,
       });
-      final bool isUrgent =
-          d.isOverdueAt(now) || d.priority == DeadlinePriority.critical;
 
-      if (d.isOverdueAt(now)) {
-        await _plugin.show(
-          id: base,
-          title: 'OVERDUE: ${d.title}',
-          body: '${d.course} · ${d.source.label}',
-          notificationDetails: _buildDetails(
-            ongoing: true,
-            fullScreen: true,
-            includeMarkDone: true,
-          ),
-          payload: payload,
-        );
-        scheduledCount++;
-
-        for (int i = 1; i <= 8 && scheduledCount < _maxTotalAlarms; i++) {
-          final DateTime fireAt =
-              now.add(Duration(minutes: intervalMins * i));
-          if (!isUrgent && _isQuietHour(fireAt, settings)) continue;
-          await _scheduleOne(
-            id: base + i,
-            title: 'OVERDUE: ${d.title}',
-            body: 'Still pending · ${d.course}',
-            when: fireAt,
-            mode: mode,
-            ongoing: true,
-            fullScreen: true,
-            payload: payload,
-          );
-          scheduledCount++;
-        }
-        continue;
-      }
-
-      int offset = 1;
-      final List<Duration> leadTimes = d.priority == DeadlinePriority.normal
-          ? const <Duration>[Duration(hours: 24), Duration(hours: 2)]
-          : const <Duration>[
-              Duration(hours: 24),
-              Duration(hours: 6),
-              Duration(hours: 2),
-              Duration(hours: 1),
-            ];
-
-      for (final Duration lead in leadTimes) {
-        if (offset >= _slotsPerDeadline || scheduledCount >= _maxTotalAlarms) {
-          break;
-        }
-        final DateTime fireAt = d.dueAt.subtract(lead);
-        if (!fireAt.isAfter(now)) continue;
-        if (!isUrgent && _isQuietHour(fireAt, settings)) continue;
-        await _scheduleOne(
-          id: base + offset,
-          title: d.title,
-          body: '${d.remainingLabel(fireAt)} · ${d.course}',
-          when: fireAt,
-          mode: mode,
-          ongoing: lead <= const Duration(hours: 2),
-          fullScreen: lead <= const Duration(hours: 1) && isUrgent,
-          payload: payload,
-        );
-        offset++;
-        scheduledCount++;
-      }
-
-      final DateTime repeatStart = d.priority == DeadlinePriority.critical
-          ? d.dueAt.subtract(const Duration(minutes: 45))
-          : d.dueAt;
-      DateTime cursor = repeatStart.isAfter(now)
-          ? repeatStart
-          : now.add(Duration(minutes: intervalMins));
-
-      while (offset < _slotsPerDeadline && scheduledCount < _maxTotalAlarms) {
-        if (!isUrgent && _isQuietHour(cursor, settings)) {
-          cursor = cursor.add(Duration(minutes: intervalMins));
-          continue;
-        }
-        await _scheduleOne(
-          id: base + offset,
-          title: cursor.isBefore(d.dueAt) ? 'URGENT: ${d.title}' : 'DUE: ${d.title}',
-          body: '${d.course} · Tap Mark Done to silence',
-          when: cursor,
-          mode: mode,
+      await _plugin.show(
+        id: base,
+        title: isOverdue ? 'OVERDUE: ${d.title}' : d.title,
+        body: '${d.remainingLabel(now)} · ${d.course} · ${d.source.label}',
+        notificationDetails: _buildItemDetails(
           ongoing: true,
-          fullScreen: isUrgent,
+          fullScreen: false,
+          includeMarkDone: true,
+          useGroup: true,
+        ),
+        payload: payload,
+      );
+    }
+
+    // 2. Post companion group summary (alerts once for the whole batch).
+    await _plugin.show(
+      id: _summaryId,
+      title: summaryTitle,
+      body: summaryBody,
+      notificationDetails: _buildSummaryDetails(
+        title: summaryTitle,
+        lines: summaryLines,
+        summaryText: '${active.length} pending · Tap to expand',
+        fullScreen: hasUrgent,
+      ),
+    );
+
+    // 3. Schedule shared repeat waves so swiped-away batches come back together.
+    int scheduledCount = 0;
+    final int maxWaves = ((_maxTotalAlarms - 1) ~/ (active.length + 1))
+        .clamp(0, _maxRepeatWaves)
+        .clamp(0, _slotsPerDeadline - 1);
+
+    for (int wave = 1; wave <= maxWaves; wave++) {
+      final DateTime fireAt = now.add(Duration(minutes: intervalMins * wave));
+      if (!hasUrgent && _isQuietHour(fireAt, settings)) continue;
+      final tz.TZDateTime tzWhen = tz.TZDateTime.from(fireAt, tz.local);
+
+      final List<String> waveLines = active.map((Deadline d) {
+        final bool isOverdue = d.isOverdueAt(fireAt);
+        final String prefix = isOverdue ? 'OVERDUE: ' : '';
+        return '$prefix${d.title} · ${d.remainingLabel(fireAt)}';
+      }).toList();
+      final int waveOverdue =
+          active.where((Deadline d) => d.isOverdueAt(fireAt)).length;
+      final String waveSummaryTitle = waveOverdue > 0
+          ? '${active.length} pending ($waveOverdue overdue)'
+          : '${active.length} pending deadline${active.length == 1 ? '' : 's'}';
+
+      for (final Deadline d in active) {
+        if (scheduledCount >= _maxTotalAlarms) break;
+        final int stableId = notificationIdFor(d.id);
+        final int base = _baseSlot(stableId);
+        final bool isOverdue = d.isOverdueAt(fireAt);
+        final String payload = jsonEncode(<String, dynamic>{
+          'deadlineId': d.id,
+          'notificationId': stableId,
+        });
+
+        await _plugin.zonedSchedule(
+          id: base + wave,
+          title: isOverdue ? 'OVERDUE: ${d.title}' : d.title,
+          body: '${d.remainingLabel(fireAt)} · ${d.course} · ${d.source.label}',
+          scheduledDate: tzWhen,
+          notificationDetails: _buildItemDetails(
+            ongoing: true,
+            fullScreen: false,
+            includeMarkDone: true,
+            useGroup: true,
+          ),
+          androidScheduleMode: mode,
           payload: payload,
         );
-        offset++;
         scheduledCount++;
-        cursor = cursor.add(Duration(minutes: intervalMins));
+      }
+
+      if (scheduledCount < _maxTotalAlarms) {
+        await _plugin.zonedSchedule(
+          id: _summaryWaveBase + wave,
+          title: waveSummaryTitle,
+          body: summaryBody,
+          scheduledDate: tzWhen,
+          notificationDetails: _buildSummaryDetails(
+            title: waveSummaryTitle,
+            lines: waveLines,
+            summaryText: '${active.length} pending · Tap to expand',
+            fullScreen: hasUrgent,
+          ),
+          androidScheduleMode: mode,
+        );
+        scheduledCount++;
       }
     }
   }
 
-  Future<void> _scheduleOne({
-    required int id,
-    required String title,
-    required String body,
-    required DateTime when,
-    required AndroidScheduleMode mode,
-    required bool ongoing,
-    required bool fullScreen,
-    required String payload,
-  }) {
-    final tz.TZDateTime tzWhen = tz.TZDateTime.from(when, tz.local);
-    return _plugin.zonedSchedule(
-      id: id,
-      title: title,
-      body: body,
-      scheduledDate: tzWhen,
-      notificationDetails: _buildDetails(
-        ongoing: ongoing,
-        fullScreen: fullScreen,
-        includeMarkDone: true,
-      ),
-      androidScheduleMode: mode,
-      payload: payload,
-    );
-  }
-
-  NotificationDetails _buildDetails({
+  NotificationDetails _buildItemDetails({
     required bool ongoing,
     required bool fullScreen,
     required bool includeMarkDone,
+    required bool useGroup,
   }) {
     return NotificationDetails(
       android: AndroidNotificationDetails(
@@ -346,11 +378,15 @@ class NotificationService {
         channelName,
         channelDescription: channelDesc,
         importance: Importance.max,
-        priority: Priority.max,
+        priority: Priority.high,
         ongoing: ongoing,
         autoCancel: false,
         fullScreenIntent: fullScreen,
         category: AndroidNotificationCategory.alarm,
+        groupKey: useGroup ? groupKey : null,
+        groupAlertBehavior: useGroup
+            ? GroupAlertBehavior.summary
+            : GroupAlertBehavior.all,
         actions: includeMarkDone
             ? const <AndroidNotificationAction>[
                 AndroidNotificationAction(
@@ -361,6 +397,35 @@ class NotificationService {
                 ),
               ]
             : null,
+      ),
+    );
+  }
+
+  NotificationDetails _buildSummaryDetails({
+    required String title,
+    required List<String> lines,
+    required String summaryText,
+    required bool fullScreen,
+  }) {
+    return NotificationDetails(
+      android: AndroidNotificationDetails(
+        channelId,
+        channelName,
+        channelDescription: channelDesc,
+        importance: Importance.max,
+        priority: Priority.high,
+        ongoing: true,
+        autoCancel: false,
+        fullScreenIntent: fullScreen,
+        category: AndroidNotificationCategory.alarm,
+        groupKey: groupKey,
+        setAsGroupSummary: true,
+        groupAlertBehavior: GroupAlertBehavior.summary,
+        styleInformation: InboxStyleInformation(
+          lines,
+          contentTitle: title,
+          summaryText: summaryText,
+        ),
       ),
     );
   }
@@ -388,7 +453,7 @@ class NotificationService {
       settings.quietEndHour.toString(),
       ...active.map(
         (Deadline d) =>
-            '${d.id}:${d.dueAt.millisecondsSinceEpoch}:${d.priority.name}:${d.notificationId}:${d.isOverdueAt(now)}',
+            '${d.id}:${d.dueAt.millisecondsSinceEpoch}:${d.priority.name}:${d.isOverdueAt(now)}',
       ),
     ];
     return parts.join('|');

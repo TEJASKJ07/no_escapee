@@ -6,11 +6,13 @@ import 'package:flutter/material.dart';
 import 'firebase_options.dart';
 import 'screens/home_screen.dart';
 import 'services/auth_service.dart';
+import 'services/messaging_service.dart';
 import 'services/notification_service.dart';
 import 'theme/horizon_theme.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  MessagingService.instance.registerBackgroundHandler();
   runApp(const NoEscapeeBootstrap());
 }
 
@@ -53,6 +55,7 @@ class _NoEscapeeBootstrapState extends State<NoEscapeeBootstrap> {
       if (!mounted) return;
       setState(() => _status = 'Initializing notifications...');
       await NotificationService.instance.init();
+      unawaited(MessagingService.instance.init(uid));
 
       if (!mounted) return;
       setState(() => _uid = uid);

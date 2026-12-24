@@ -163,7 +163,10 @@ class _HomeScreenState extends State<HomeScreen> {
       await _firestore.setDone(widget.uid, item.id, nextDone);
       if (nextDone) {
         unawaited(
-          NotificationService.instance.cancelForDeadline(item.notificationId),
+          NotificationService.instance.cancelForDeadline(
+            item.notificationId,
+            deadlineId: item.id,
+          ),
         );
       }
       if (!mounted) return;
@@ -193,7 +196,10 @@ class _HomeScreenState extends State<HomeScreen> {
     try {
       await _firestore.deleteDeadline(widget.uid, item.id);
       unawaited(
-        NotificationService.instance.cancelForDeadline(item.notificationId),
+        NotificationService.instance.cancelForDeadline(
+          item.notificationId,
+          deadlineId: item.id,
+        ),
       );
       if (!mounted) return;
       ScaffoldMessenger.of(context)

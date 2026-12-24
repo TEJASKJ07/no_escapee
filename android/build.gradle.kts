@@ -12,7 +12,8 @@ val newBuildDir: Directory =
 rootProject.layout.buildDirectory.value(newBuildDir)
 
 subprojects {
-    val newSubprojectBuildDir: Directory = newBuildDir.dir(project.name)
+    val newSubprojectBuildDir: Directory = newBuildDir.dir(project.nam
+    e)
     project.layout.buildDirectory.value(newSubprojectBuildDir)
 }
 subprojects {

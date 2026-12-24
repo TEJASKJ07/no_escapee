@@ -17,12 +17,15 @@ function detectSource(from, subject, body) {
 }
 
 function extractDueDate(text) {
-    const isoMatch = text.match(/\b(\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2})?)\b/);
-    if (isoMatch) {
-        const parsed = new Date(isoMatch[1]);
-        if (!Number.isNaN(parsed.getTime())) return parsed;
-    }
-    return new Date(Date.now() + 86400000);
+    const m = text.match(
+        /\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?/
+    );
+    if (!m) return null;
+    let s = m[0].replace(' ', 'T');
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) s += 'T23:59:00+05:30';
+    else if (!/(Z|[+-]\d{2}:?\d{2})$/.test(s)) s += '+05:30'; // no zone given: assume IST
+    const d = new Date(s);
+    return Number.isNaN(d.getTime()) ? null : d.toISOString();
 }
 
 module.exports = async function handler(req, res) {
@@ -37,51 +40,59 @@ module.exports = async function handler(req, res) {
         return;
     }
 
-    const { uid, subject, body = '', from = '' } = req.body || {};
+    const { uid, subject, body = '', from = '', dueAt } = req.body || {};
     if (!uid || !subject) {
         res.status(400).json({ error: 'uid and subject are required' });
         return;
     }
 
-    initFirebaseAdmin();
+    try {
+        initFirebaseAdmin();
 
-    const source = detectSource(String(from), String(subject), String(body));
-    const due = extractDueDate(`${subject} ${body}`);
-    const hash = crypto
-        .createHash('sha256')
-        .update(`${uid}|${source}|${subject}`)
-        .digest('hex');
-    const docId = `${source}_${hash.slice(0, 20)}`;
-    const notificationId = parseInt(hash.slice(0, 7), 16) % 2000000;
+        const source = detectSource(String(from), String(subject), String(body));
+        const isoDue =
+            (dueAt && extractDueDate(String(dueAt))) ||
+            extractDueDate(`${subject} ${body}`);
+        const due = isoDue ? new Date(isoDue) : new Date(Date.now() + 86400000);
+        const hash = crypto
+            .createHash('sha256')
+            .update(`${uid}|${source}|${subject}`)
+            .digest('hex');
+        const docId = `${source}_${hash.slice(0, 20)}`;
+        const notificationId = parseInt(hash.slice(0, 7), 16) % 2000000;
 
-    const db = getFirestore();
-    const ref = db
-        .collection('users')
-        .doc(String(uid))
-        .collection('deadlines')
-        .doc(docId);
+        const db = getFirestore();
+        const ref = db
+            .collection('users')
+            .doc(String(uid))
+            .collection('deadlines')
+            .doc(docId);
 
-    const existing = await ref.get();
-    const title = String(subject).trim().slice(0, 140);
-    const payload = {
-        title,
-        course: source === 'turnitin' ? 'Turnitin' : 'Teams Assignment',
-        source,
-        dueAt: Timestamp.fromDate(due),
-        priority: due.getTime() - Date.now() <= 86400000 ? 'critical' : 'high',
-        notificationId,
-    };
-
-    if (existing.exists) {
-        await ref.set(payload, { merge: true });
-    } else {
-        await ref.set({ ...payload, isDone: false });
-        await notifyNewDeadline(String(uid), {
-            id: docId,
+        const existing = await ref.get();
+        const title = String(subject).trim().slice(0, 140);
+        const payload = {
             title,
-            dueAtMillis: due.getTime(),
-        });
-    }
+            course: source === 'turnitin' ? 'Turnitin' : 'Teams Assignment',
+            source,
+            dueAt: Timestamp.fromDate(due),
+            priority: due.getTime() - Date.now() <= 86400000 ? 'critical' : 'high',
+            notificationId,
+        };
 
-    res.status(200).json({ ok: true, id: docId, source });
+        if (existing.exists) {
+            await ref.set(payload, { merge: true });
+        } else {
+            await ref.set({ ...payload, isDone: false });
+            await notifyNewDeadline(String(uid), {
+                id: docId,
+                title,
+                dueAtMillis: due.getTime(),
+            });
+        }
+
+        return res.status(200).json({ ok: true, id: docId, source });
+    } catch (err) {
+        console.error('email-webhook error:', err);
+        return res.status(500).json({ error: 'Internal server error' });
+    }
 };

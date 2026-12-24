@@ -99,7 +99,9 @@ class _NaturalHorizonPainter extends CustomPainter {
                 Color(0x36E8ECE4),
                 Color(0x00CFD9D4),
               ],
-        stops: const <double>[0.0, 0.24, 0.52, 1.0],
+        stops: isSunset
+            ? const <double>[0.0, 0.24, 0.52, 1.0]
+            : const <double>[0.0, 0.35, 1.0],
       );
       canvas.drawRect(
         rect,

@@ -1,1 +1,36 @@
-{"flutter":{"platforms":{"android":{"default":{"projectId":"noescapeapp","appId":"1:857255930986:android:725a801d1fad354f34ee13","fileOutput":"android/app/google-services.json"}},"dart":{"lib/firebase_options.dart":{"projectId":"noescapeapp","configurations":{"android":"1:857255930986:android:725a801d1fad354f34ee13","web":"1:857255930986:web:872fc69655413f2f34ee13"}}}}}}
+{
+  "flutter": {
+    "platforms": {
+      "android": {
+        "default": {
+          "projectId": "noescapeapp",
+          "appId": "1:857255930986:android:725a801d1fad354f34ee13",
+          "fileOutput": "android/app/google-services.json"
+        }
+      },
+      "dart": {
+        "lib/firebase_options.dart": {
+          "projectId": "noescapeapp",
+          "configurations": {
+            "android": "1:857255930986:android:725a801d1fad354f34ee13",
+            "web": "1:857255930986:web:872fc69655413f2f34ee13"
+          }
+        }
+      }
+    }
+  },
+  "functions": [
+    {
+      "source": "functions",
+      "codebase": "default",
+      "disallowLegacyRuntimeConfig": true,
+      "ignore": [
+        "node_modules",
+        ".git",
+        "firebase-debug.log",
+        "firebase-debug.*.log",
+        "*.local"
+      ]
+    }
+  ]
+}

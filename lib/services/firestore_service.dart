@@ -48,4 +48,11 @@ class FirestoreService {
   Future<void> saveSettings(String uid, AlertSettings settings) {
     return _userDoc(uid).set(settings.toMap(), SetOptions(merge: true));
   }
+
+  Future<void> saveFcmToken(String uid, String token) {
+    return _userDoc(uid).set(
+      <String, dynamic>{'fcmToken': token},
+      SetOptions(merge: true),
+    );
+  }
 }
