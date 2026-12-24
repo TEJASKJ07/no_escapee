@@ -13,6 +13,7 @@ import '../widgets/deadline_detail_sheet.dart';
 import '../widgets/horizon_backdrop.dart';
 import '../widgets/horizon_timeline.dart';
 import '../widgets/urgency_dial.dart';
+import '../services/notification_service.dart';
 import 'settings_screen.dart';
 
 enum _Filter {
@@ -54,6 +55,7 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     _subscribe();
+    unawaited(NotificationService.instance.requestPermissions());
     _ticker = Timer.periodic(const Duration(seconds: 30), (_) {
       if (mounted) setState(() => _now = DateTime.now());
     });
@@ -70,6 +72,7 @@ class _HomeScreenState extends State<HomeScreen> {
               _loading = false;
               _error = null;
             });
+            unawaited(NotificationService.instance.syncAll(list, _settings));
           },
           onError: (Object err) {
             if (!mounted) return;
@@ -86,6 +89,7 @@ class _HomeScreenState extends State<HomeScreen> {
           (AlertSettings loaded) {
             if (!mounted) return;
             setState(() => _settings = loaded);
+            unawaited(NotificationService.instance.syncAll(_deadlines, loaded));
           },
           onError: (Object err) {
             if (!mounted) return;
@@ -157,6 +161,11 @@ class _HomeScreenState extends State<HomeScreen> {
     final bool nextDone = !item.isDone;
     try {
       await _firestore.setDone(widget.uid, item.id, nextDone);
+      if (nextDone) {
+        unawaited(
+          NotificationService.instance.cancelForDeadline(item.notificationId),
+        );
+      }
       if (!mounted) return;
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
@@ -183,6 +192,9 @@ class _HomeScreenState extends State<HomeScreen> {
     });
     try {
       await _firestore.deleteDeadline(widget.uid, item.id);
+      unawaited(
+        NotificationService.instance.cancelForDeadline(item.notificationId),
+      );
       if (!mounted) return;
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()

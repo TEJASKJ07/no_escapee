@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../models/alert_settings.dart';
+import '../services/notification_service.dart';
 import '../theme/horizon_theme.dart';
 import '../widgets/horizon_backdrop.dart';
 
@@ -138,6 +141,27 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ),
                   ],
                 ),
+              ),
+            ),
+            const SizedBox(height: 14),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: () {
+                  unawaited(NotificationService.instance.scheduleTestAlert());
+                  ScaffoldMessenger.of(context)
+                    ..hideCurrentSnackBar()
+                    ..showSnackBar(
+                      const SnackBar(
+                        content: Text('Test alert scheduled in 10 seconds'),
+                      ),
+                    );
+                },
+                icon: const Icon(
+                  Icons.notifications_active_outlined,
+                  size: 18,
+                ),
+                label: const Text('Send 10s Test Alert'),
               ),
             ),
             const SizedBox(height: 20),

@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'firebase_options.dart';
 import 'screens/home_screen.dart';
 import 'services/auth_service.dart';
+import 'services/notification_service.dart';
 import 'theme/horizon_theme.dart';
 
 void main() {
@@ -48,6 +49,10 @@ class _NoEscapeeBootstrapState extends State<NoEscapeeBootstrap> {
       final String uid = await AuthService().ensureSignedIn().timeout(
         const Duration(seconds: 10),
       );
+
+      if (!mounted) return;
+      setState(() => _status = 'Initializing notifications...');
+      await NotificationService.instance.init();
 
       if (!mounted) return;
       setState(() => _uid = uid);
