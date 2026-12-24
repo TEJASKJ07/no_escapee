@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../data/mock_deadlines.dart';
 import '../models/alert_settings.dart';
 import '../models/deadline.dart';
+import '../services/firestore_service.dart';
 import '../theme/horizon_theme.dart';
 import '../widgets/add_deadline_sheet.dart';
 import '../widgets/deadline_card.dart';
@@ -27,32 +28,87 @@ enum _Filter {
 }
 
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key});
+  final String uid;
+
+  const HomeScreen({super.key, required this.uid});
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  late List<Deadline> _deadlines;
+  final FirestoreService _firestore = FirestoreService();
+  List<Deadline> _deadlines = const <Deadline>[];
   AlertSettings _settings = const AlertSettings();
   _Filter _filter = _Filter.all;
   bool _timelineView = false;
+  bool _loading = true;
+  bool _seeding = false;
+  String? _error;
   DateTime _now = DateTime.now();
   Timer? _ticker;
+  StreamSubscription<List<Deadline>>? _deadlinesSub;
+  StreamSubscription<AlertSettings>? _settingsSub;
 
   @override
   void initState() {
     super.initState();
-    _deadlines = buildMockDeadlines();
+    _subscribe();
     _ticker = Timer.periodic(const Duration(seconds: 30), (_) {
       if (mounted) setState(() => _now = DateTime.now());
     });
   }
 
+  void _subscribe() {
+    _deadlinesSub = _firestore
+        .watchDeadlines(widget.uid)
+        .listen(
+          (List<Deadline> list) {
+            if (!mounted) return;
+            setState(() {
+              _deadlines = list;
+              _loading = false;
+              _error = null;
+            });
+          },
+          onError: (Object err) {
+            if (!mounted) return;
+            setState(() {
+              _loading = false;
+              _error = err.toString();
+            });
+          },
+        );
+
+    _settingsSub = _firestore
+        .watchSettings(widget.uid)
+        .listen(
+          (AlertSettings loaded) {
+            if (!mounted) return;
+            setState(() => _settings = loaded);
+          },
+          onError: (Object err) {
+            if (!mounted) return;
+            _showError('Could not load settings: $err');
+          },
+        );
+  }
+
+  void _retry() {
+    unawaited(_deadlinesSub?.cancel());
+    unawaited(_settingsSub?.cancel());
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    _subscribe();
+  }
+
   @override
   void dispose() {
     _ticker?.cancel();
+    unawaited(_deadlinesSub?.cancel());
+    unawaited(_settingsSub?.cancel());
     super.dispose();
   }
 
@@ -90,51 +146,76 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  void _toggleDone(Deadline item) {
-    final Deadline updated = item.copyWith(isDone: !item.isDone);
-    setState(() {
-      _deadlines = _deadlines
-          .map((Deadline d) => d.id == item.id ? updated : d)
-          .toList();
-    });
-
+  void _showError(String message) {
+    if (!mounted) return;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(updated.isDone ? 'Marked done' : 'Reopened task'),
-          action: SnackBarAction(
-            label: 'Undo',
-            onPressed: () {
-              setState(() {
-                _deadlines = _deadlines
-                    .map((Deadline d) => d.id == item.id ? item : d)
-                    .toList();
-              });
-            },
-          ),
-        ),
-      );
+      ..showSnackBar(SnackBar(content: Text(message)));
   }
 
-  void _delete(Deadline item) {
+  Future<void> _toggleDone(Deadline item) async {
+    final bool nextDone = !item.isDone;
+    try {
+      await _firestore.setDone(widget.uid, item.id, nextDone);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(nextDone ? 'Marked done' : 'Reopened task'),
+            action: SnackBarAction(
+              label: 'Undo',
+              onPressed: () {
+                unawaited(_firestore.setDone(widget.uid, item.id, item.isDone));
+              },
+            ),
+          ),
+        );
+    } catch (err) {
+      _showError('Update failed: $err');
+    }
+  }
+
+  Future<void> _delete(Deadline item) async {
+    final List<Deadline> previous = _deadlines;
     setState(() {
       _deadlines = _deadlines.where((Deadline d) => d.id != item.id).toList();
     });
-
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text('Removed "${item.title}"'),
-          action: SnackBarAction(
-            label: 'Undo',
-            onPressed: () {
-              setState(() => _deadlines = <Deadline>[..._deadlines, item]);
-            },
+    try {
+      await _firestore.deleteDeadline(widget.uid, item.id);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text('Removed "${item.title}"'),
+            action: SnackBarAction(
+              label: 'Undo',
+              onPressed: () {
+                unawaited(_firestore.upsertDeadline(widget.uid, item));
+              },
+            ),
           ),
-        ),
+        );
+    } catch (err) {
+      if (mounted) setState(() => _deadlines = previous);
+      _showError('Delete failed: $err');
+    }
+  }
+
+  Future<void> _seedSamples() async {
+    if (_seeding) return;
+    setState(() => _seeding = true);
+    try {
+      final List<Deadline> samples = buildMockDeadlines();
+      await Future.wait(
+        samples.map((Deadline d) => _firestore.upsertDeadline(widget.uid, d)),
       );
+    } catch (err) {
+      _showError('Could not seed sample deadlines: $err');
+    } finally {
+      if (mounted) setState(() => _seeding = false);
+    }
   }
 
   Future<void> _openAddSheet() async {
@@ -148,7 +229,11 @@ class _HomeScreenState extends State<HomeScreen> {
       builder: (_) => const AddDeadlineSheet(),
     );
     if (!mounted || created == null) return;
-    setState(() => _deadlines = <Deadline>[..._deadlines, created]);
+    try {
+      await _firestore.upsertDeadline(widget.uid, created);
+    } catch (err) {
+      _showError('Could not save deadline: $err');
+    }
   }
 
   Future<void> _openSettings() async {
@@ -160,6 +245,11 @@ class _HomeScreenState extends State<HomeScreen> {
     );
     if (!mounted || updated == null) return;
     setState(() => _settings = updated);
+    try {
+      await _firestore.saveSettings(widget.uid, updated);
+    } catch (err) {
+      _showError('Could not save settings: $err');
+    }
   }
 
   Future<void> _openDetail(Deadline item) async {
@@ -176,17 +266,17 @@ class _HomeScreenState extends State<HomeScreen> {
     if (!mounted || result == null) return;
 
     if (result.deleted) {
-      _delete(item);
+      await _delete(item);
       return;
     }
 
     final Deadline? updated = result.updated;
     if (updated != null) {
-      setState(() {
-        _deadlines = _deadlines
-            .map((Deadline d) => d.id == updated.id ? updated : d)
-            .toList();
-      });
+      try {
+        await _firestore.upsertDeadline(widget.uid, updated);
+      } catch (err) {
+        _showError('Could not update deadline: $err');
+      }
     }
   }
 
@@ -196,7 +286,7 @@ class _HomeScreenState extends State<HomeScreen> {
       child: Dismissible(
         key: ValueKey<String>(item.id),
         direction: DismissDirection.endToStart,
-        onDismissed: (_) => _delete(item),
+        onDismissed: (_) => unawaited(_delete(item)),
         background: Container(
           alignment: Alignment.centerRight,
           padding: const EdgeInsets.only(right: 22),
@@ -212,10 +302,22 @@ class _HomeScreenState extends State<HomeScreen> {
         child: DeadlineCard(
           deadline: item,
           now: _now,
-          onToggleDone: () => _toggleDone(item),
-          onTap: () => _openDetail(item),
+          onToggleDone: () => unawaited(_toggleDone(item)),
+          onTap: () => unawaited(_openDetail(item)),
         ),
       ),
+    );
+  }
+
+  Widget _buildStateCard(Widget child) {
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 38, horizontal: 20),
+      decoration: BoxDecoration(
+        color: HorizonColors.creamLight.withValues(alpha: 0.68),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.52)),
+      ),
+      child: child,
     );
   }
 
@@ -378,36 +480,81 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                     ),
                     const SizedBox(height: 18),
-                    if (items.isEmpty)
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          vertical: 42,
-                          horizontal: 20,
-                        ),
-                        decoration: BoxDecoration(
-                          color: HorizonColors.creamLight.withValues(
-                            alpha: 0.64,
-                          ),
-                          borderRadius: BorderRadius.circular(20),
-                          border: Border.all(
-                            color: Colors.white.withValues(alpha: 0.50),
-                          ),
-                        ),
-                        child: const Column(
+                    if (_loading)
+                      _buildStateCard(
+                        const Center(child: CircularProgressIndicator()),
+                      )
+                    else if (_error != null)
+                      _buildStateCard(
+                        Column(
                           children: [
-                            Icon(
+                            const Icon(
+                              Icons.cloud_off_outlined,
+                              size: 36,
+                              color: HorizonColors.terracotta,
+                            ),
+                            const SizedBox(height: 8),
+                            const Text(
+                              'Could not sync with Firestore',
+                              style: TextStyle(
+                                color: HorizonColors.inkDark,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              _error!,
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: HorizonColors.inkMuted,
+                              ),
+                            ),
+                            const SizedBox(height: 14),
+                            FilledButton.icon(
+                              onPressed: _retry,
+                              icon: const Icon(Icons.refresh, size: 18),
+                              label: const Text('Retry'),
+                            ),
+                          ],
+                        ),
+                      )
+                    else if (items.isEmpty)
+                      _buildStateCard(
+                        Column(
+                          children: [
+                            const Icon(
                               Icons.landscape_outlined,
                               size: 36,
                               color: HorizonColors.slateSoft,
                             ),
-                            SizedBox(height: 8),
+                            const SizedBox(height: 8),
                             Text(
-                              'Nothing due in this view',
-                              style: TextStyle(
+                              _deadlines.isEmpty
+                                  ? 'No deadlines synced yet'
+                                  : 'Nothing due in this view',
+                              style: const TextStyle(
                                 color: HorizonColors.inkDark,
                                 fontWeight: FontWeight.w600,
                               ),
                             ),
+                            if (_deadlines.isEmpty) ...[
+                              const SizedBox(height: 14),
+                              FilledButton.icon(
+                                onPressed: _seeding
+                                    ? null
+                                    : () => unawaited(_seedSamples()),
+                                style: FilledButton.styleFrom(
+                                  backgroundColor: HorizonColors.terracotta,
+                                ),
+                                icon: const Icon(Icons.auto_fix_high, size: 18),
+                                label: Text(
+                                  _seeding
+                                      ? 'Adding samples...'
+                                      : 'Seed sample deadlines',
+                                ),
+                              ),
+                            ],
                           ],
                         ),
                       )
@@ -415,8 +562,8 @@ class _HomeScreenState extends State<HomeScreen> {
                       HorizonTimeline(
                         items: items,
                         now: _now,
-                        onToggleDone: _toggleDone,
-                        onTap: _openDetail,
+                        onToggleDone: (Deadline d) => unawaited(_toggleDone(d)),
+                        onTap: (Deadline d) => unawaited(_openDetail(d)),
                       )
                     else ...[
                       if (pendingItems.isNotEmpty) ...[

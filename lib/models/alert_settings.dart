@@ -32,6 +32,30 @@ class AlertSettings {
     return count;
   }
 
+  Map<String, dynamic> toMap() {
+    return <String, dynamic>{
+      'lmsIcsUrl': lmsIcsUrl,
+      'repeatIntervalMinutes': repeatIntervalMinutes,
+      'escalationsEnabled': escalationsEnabled,
+      'quietHoursEnabled': quietHoursEnabled,
+      'quietStartHour': quietStartHour,
+      'quietEndHour': quietEndHour,
+    };
+  }
+
+  factory AlertSettings.fromMap(Map<String, dynamic>? data) {
+    if (data == null) return const AlertSettings();
+    return AlertSettings(
+      lmsIcsUrl: (data['lmsIcsUrl'] as String?) ?? '',
+      repeatIntervalMinutes:
+          (data['repeatIntervalMinutes'] as num?)?.toInt() ?? 15,
+      escalationsEnabled: (data['escalationsEnabled'] as bool?) ?? true,
+      quietHoursEnabled: (data['quietHoursEnabled'] as bool?) ?? false,
+      quietStartHour: (data['quietStartHour'] as num?)?.toInt() ?? 23,
+      quietEndHour: (data['quietEndHour'] as num?)?.toInt() ?? 7,
+    );
+  }
+
   AlertSettings copyWith({
     String? lmsIcsUrl,
     int? repeatIntervalMinutes,
